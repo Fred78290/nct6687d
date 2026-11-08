@@ -88,7 +88,7 @@ enum pwm_enable {
 
 static bool force;
 static bool manual;
-static bool msi_fan_brute_force; // Force use of alternative fan config for some MSI boards.
+static bool msi_fan_brute_force; /* No longer used; kept so existing options still load. */
 
 module_param(force, bool, 0);
 MODULE_PARM_DESC(force, "Set to one to enable support for unknown vendors");
@@ -97,7 +97,7 @@ module_param(manual, bool, 0);
 MODULE_PARM_DESC(manual, "Set voltage input and voltage label configured with external sensors file");
 
 module_param(msi_fan_brute_force, bool, 0);
-MODULE_PARM_DESC(msi_fan_brute_force, "Enable brute force fan curve writing (write to all 7 curve points)");
+MODULE_PARM_DESC(msi_fan_brute_force, "Ignored; msi_alt1 system fans use their direct PWM registers");
 
 static const char *const nct6687_device_names[] = {
 	"nct6683",
@@ -216,8 +216,10 @@ MODULE_PARM_DESC(temp_mask, "Bitmask of enabled temperature channels, bit 0 = te
 
 #define NCT6687_HWM_CFG 0x180
 
-/* Shared by all channels: bit N of the mode register puts channel N under manual control. */
+/* Shared by channels 0-7: bit N of the mode register puts channel N under manual control. */
 #define NCT6687_REG_FAN_CTRL_MODE 0xA00
+/* Manual-control bits of EC fan channels 8-15; the msi_alt1 system fans are 15 down to 10. */
+#define NCT6687_REG_FAN_CTRL_MODE_HIGH 0x80F
 #define NCT6687_REG_FAN_PWM_COMMAND 0xA01
 #define NCT6687_FAN_CFG_REQ 0x80
 #define NCT6687_FAN_CFG_DONE 0x40
@@ -354,12 +356,12 @@ static const struct nct6687_fan_config nct6687_fan_config_default[] = {
 static const struct nct6687_fan_config nct6687_fan_config_msi_alt[] = {
 	{.reg_rpm = 0x140, .reg_pwm = 0x160, .reg_pwm_write = 0xA28, .label = "CPU Fan"},
 	{.reg_rpm = 0x142, .reg_pwm = 0x161, .reg_pwm_write = 0xA29, .label = "Pump Fan"},
-	{.reg_rpm = 0x15E, .reg_pwm = 0xE05, .reg_pwm_write = 0xC70, .label = "System Fan #1"},
-	{.reg_rpm = 0x15C, .reg_pwm = 0xE04, .reg_pwm_write = 0xC58, .label = "System Fan #2"},
-	{.reg_rpm = 0x15A, .reg_pwm = 0xE03, .reg_pwm_write = 0xC40, .label = "System Fan #3"},
-	{.reg_rpm = 0x158, .reg_pwm = 0xE02, .reg_pwm_write = 0xC28, .label = "System Fan #4"},
-	{.reg_rpm = 0x156, .reg_pwm = 0xE01, .reg_pwm_write = 0xC10, .label = "System Fan #5"},
-	{.reg_rpm = 0x154, .reg_pwm = 0xE00, .reg_pwm_write = 0xBF8, .label = "System Fan #6"},
+	{.reg_rpm = 0x15E, .reg_pwm = 0xE05, .reg_pwm_write = 0x265, .label = "System Fan #1"},
+	{.reg_rpm = 0x15C, .reg_pwm = 0xE04, .reg_pwm_write = 0x264, .label = "System Fan #2"},
+	{.reg_rpm = 0x15A, .reg_pwm = 0xE03, .reg_pwm_write = 0x263, .label = "System Fan #3"},
+	{.reg_rpm = 0x158, .reg_pwm = 0xE02, .reg_pwm_write = 0x262, .label = "System Fan #4"},
+	{.reg_rpm = 0x156, .reg_pwm = 0xE01, .reg_pwm_write = 0x261, .label = "System Fan #5"},
+	{.reg_rpm = 0x154, .reg_pwm = 0xE00, .reg_pwm_write = 0x260, .label = "System Fan #6"},
 	/*
 	 * Tachometer-only channel: second pump header (PUMP_SYS Fan 2 in BIOS).
 	 * 0x144 is unused in this mapping since the system fans moved to
@@ -462,7 +464,7 @@ static const struct nct6687_board_data nct6687_asrock_curve = {
 
 /*
  * MSI boards that require fan_config=msi_alt1 for proper system fan control
- * These boards use different PWM control registers and require 7-point fan curve writes to adjust system fan speeds
+ * These boards use different RPM, PWM and manual-control registers for their system fans
  *
  * Based on LibreHardwareMonitor NCT6687DR chip detection:
  * https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/master/LibreHardwareMonitorLib/Hardware/Motherboard/Lpc/LpcIO.cs
@@ -612,13 +614,15 @@ static void __init nct6687_resolve_layout(void)
 	/* manual=1 shows every raw input. */
 	nct6687_layout.hidden_voltage_mask = manual ? 0 : board->hidden_voltage_mask;
 
-	pr_info("active fan config=%s (%s), %u fan channels, MSI fan brute force %s, fan mask=0x%x, temp mask=0x%x, board \"%s\"\n",
+	pr_info("active fan config=%s (%s), %u fan channels, fan mask=0x%x, temp mask=0x%x, board \"%s\"\n",
 		nct6687_fan_config_names[nct6687_fan_config_type],
 		!chosen_by_board ? "set by fan_config" :
 		board == &nct6687_asrock_curve ? "listed ASRock board" :
 		match ? "listed MSI board" : "unlisted board",
-		nct6687_layout.fan_channels, msi_fan_brute_force ? "enabled" : "disabled",
+		nct6687_layout.fan_channels,
 		fan_mask, temp_mask, board_name ?: "unknown");
+	if (msi_fan_brute_force)
+		pr_info("msi_fan_brute_force is no longer used and is ignored\n");
 }
 
 static int nct6687_fan_config_op_write_handler(const char *val, const struct kernel_param *kp)
@@ -653,7 +657,7 @@ MODULE_PARM_DESC(fan_config, "Fan register mapping: auto (the board's map, the d
 /* A channel's state from before this driver's first change, restored on release. */
 struct nct6687_saved_control {
 	bool saved; /* the fields below hold the state to restore */
-	bool manual_control; /* the channel's bit in NCT6687_REG_FAN_CTRL_MODE */
+	bool manual_control; /* the channel's manual-control bit */
 	u8 target[NCT6687_FAN_CURVE_POINTS]; /* PWM target; only target[0] without curve writes */
 };
 
@@ -743,11 +747,37 @@ static void nct6687_write(struct nct6687_data *data, u16 address, u16 value)
 	outb_p(value, data->addr + EC_SPACE_DATA_REGISTER_OFFSET);
 }
 
-static bool nct6687_uses_msi_fan_curve(int index)
+/*
+ * In the msi_alt1 mapping, system fan 1-6 (index 2-7) are EC fan channels 15
+ * down to 10. Their manual-control bits are bits 7 down to 2 of
+ * NCT6687_REG_FAN_CTRL_MODE_HIGH, and their PWM targets are 0x265 down to
+ * 0x260 (reg_pwm_write). The CPU and pump fans are channels 0 and 1, with their
+ * bits in NCT6687_REG_FAN_CTRL_MODE. Read from the fan tables of MSI BIOS 2A52
+ * for the PRO X870E-P WIFI (MS-7E70); LibreHardwareMonitor uses the same map.
+ */
+static bool nct6687_msi_alt_system_fan(int index)
 {
 	return index >= NCT6687_FIRST_SYSTEM_FAN_INDEX &&
-	       nct6687_fan_config_type == FAN_CONFIG_MSI_ALT1 &&
-	       msi_fan_brute_force;
+	       nct6687_fan_config_type == FAN_CONFIG_MSI_ALT1;
+}
+
+static u16 nct6687_manual_reg(int index)
+{
+	return nct6687_msi_alt_system_fan(index) ? NCT6687_REG_FAN_CTRL_MODE_HIGH :
+						   NCT6687_REG_FAN_CTRL_MODE;
+}
+
+static u8 nct6687_manual_mask(int index)
+{
+	if (nct6687_msi_alt_system_fan(index))
+		return BIT(7 - (index - NCT6687_FIRST_SYSTEM_FAN_INDEX));
+
+	return BIT(index);
+}
+
+static bool nct6687_read_manual(struct nct6687_data *data, int index)
+{
+	return nct6687_read(data, nct6687_manual_reg(index)) & nct6687_manual_mask(index);
 }
 
 /* Every channel of fan_config=asrock is driven by its fan curve. */
@@ -757,27 +787,12 @@ static bool nct6687_uses_asrock_curve(void)
 }
 
 /*
- * A fan's PWM target is its reg_pwm_write register, or with curve writes the
- * first register of all 7 points of the MSI or ASRock fan curve.
- *
- * On some MSI boards with NCT6687D, system fans (index >= 2) only respond
- * to changes in the fan curve registers, not to direct PWM writes.
- *
- * Each fan curve point consists of 2 consecutive registers:
- *   - register0 (offset +0): Temperature threshold or PWM value
- *   - register1 (offset +1): Purpose unclear, left unchanged
- *
- * This "brute force" method writes the PWM value to register0 of all 7 curve
- * points (every 2nd register), creating a flat curve where the fan runs at
- * constant speed regardless of temperature.
- *
- * Based on LibreHardwareMonitor implementation (count += 2 loop):
- * https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/commit/a55a7a772e5fee7a91f277b01032dc1e8a225e7c
+ * A fan's PWM target is its reg_pwm_write register, or for fan_config=asrock
+ * all 7 duty points of the fan curve (2 bytes per point, value in the low byte).
  */
-static unsigned int nct6687_target_points(int index)
+static unsigned int nct6687_target_points(void)
 {
-	return nct6687_uses_msi_fan_curve(index) || nct6687_uses_asrock_curve() ?
-	       NCT6687_FAN_CURVE_POINTS : 1;
+	return nct6687_uses_asrock_curve() ? NCT6687_FAN_CURVE_POINTS : 1;
 }
 
 static u16 nct6687_target_register(int index, unsigned int point)
@@ -789,14 +804,14 @@ static void nct6687_read_target(struct nct6687_data *data, int index, u8 *target
 {
 	unsigned int i;
 
-	for (i = 0; i < nct6687_target_points(index); i++)
+	for (i = 0; i < nct6687_target_points(); i++)
 		target[i] = nct6687_read(data, nct6687_target_register(index, i));
 }
 
 /* Writes the points that differ and returns true when every point holds its value. */
 static bool nct6687_write_target(struct nct6687_data *data, int index, const u8 *target)
 {
-	unsigned int points = nct6687_target_points(index);
+	unsigned int points = nct6687_target_points();
 	bool changed = false;
 	unsigned int i;
 
@@ -878,11 +893,10 @@ static void nct6687_update_voltage(struct nct6687_data *data)
  * is followed only with the bit clear, so there this driver keeps it clear and
  * a channel it holds (with a flattened curve) is in manual control as well.
  */
-static enum pwm_enable nct6687_pwm_enable_of(const struct nct6687_data *data, u8 ctrl_mode,
+static enum pwm_enable nct6687_pwm_enable_of(const struct nct6687_data *data, bool manual_bit,
 					     int index)
 {
-	if ((ctrl_mode & BIT(index)) ||
-	    (nct6687_uses_asrock_curve() && data->manual_active[index]))
+	if (manual_bit || (nct6687_uses_asrock_curve() && data->manual_active[index]))
 		return manual_mode;
 
 	return auto_mode;
@@ -890,7 +904,6 @@ static enum pwm_enable nct6687_pwm_enable_of(const struct nct6687_data *data, u8
 
 static void nct6687_update_fans(struct nct6687_data *data)
 {
-	u8 ctrl_mode;
 	int i;
 
 	/* tachometer-only channels included (no PWM state touched here) */
@@ -907,13 +920,12 @@ static void nct6687_update_fans(struct nct6687_data *data)
 		pr_debug("%s[%d], rpm=%d", __func__, i, rpm);
 	}
 
-	ctrl_mode = nct6687_read(data, NCT6687_REG_FAN_CTRL_MODE);
 	for (i = 0; i < NCT6687_NUM_REG_PWM; i++) {
 		if (!NCT6687_FAN_ENABLED(i))
 			continue;
 
 		data->pwm[i] = nct6687_read(data, NCT6687_REG_PWM(i));
-		data->pwm_enable[i] = nct6687_pwm_enable_of(data, ctrl_mode, i);
+		data->pwm_enable[i] = nct6687_pwm_enable_of(data, nct6687_read_manual(data, i), i);
 
 		pr_debug("%s[%d], pwm=%d", __func__, i, data->pwm[i]);
 	}
@@ -1032,13 +1044,14 @@ static bool finish_fan_cfg_update(struct nct6687_data *data)
 /* Sets or clears the channel's manual-control bit; nct6687_refresh_fan_state() verifies it. */
 static void nct6687_write_manual_bit(struct nct6687_data *data, int index, bool manual_control)
 {
-	u8 mode = nct6687_read(data, NCT6687_REG_FAN_CTRL_MODE);
+	u16 reg = nct6687_manual_reg(index);
+	u8 mode = nct6687_read(data, reg);
 
 	if (manual_control)
-		mode |= BIT(index);
+		mode |= nct6687_manual_mask(index);
 	else
-		mode &= ~BIT(index);
-	nct6687_write(data, NCT6687_REG_FAN_CTRL_MODE, mode);
+		mode &= ~nct6687_manual_mask(index);
+	nct6687_write(data, reg, mode);
 }
 
 /* The manual-control bit that gives manual_control; the ASRock curve needs it clear. */
@@ -1055,12 +1068,12 @@ static bool nct6687_manual_bit(bool manual_control)
  */
 static bool nct6687_refresh_fan_state(struct nct6687_data *data, int index, bool manual_bit)
 {
-	u8 ctrl_mode;
+	bool current_bit;
 
 	data->pwm[index] = nct6687_read(data, NCT6687_REG_PWM(index));
-	ctrl_mode = nct6687_read(data, NCT6687_REG_FAN_CTRL_MODE);
-	data->pwm_enable[index] = nct6687_pwm_enable_of(data, ctrl_mode, index);
-	if (!!(ctrl_mode & BIT(index)) != manual_bit) {
+	current_bit = nct6687_read_manual(data, index);
+	data->pwm_enable[index] = nct6687_pwm_enable_of(data, current_bit, index);
+	if (current_bit != manual_bit) {
 		pr_err("Failed to verify fan %d control mode\n", index);
 		return false;
 	}
@@ -1092,12 +1105,12 @@ static void nct6687_save_fan_control(struct nct6687_data *data, int index)
 	if (saved->saved)
 		return;
 
-	saved->manual_control = nct6687_read(data, NCT6687_REG_FAN_CTRL_MODE) & BIT(index);
+	saved->manual_control = nct6687_read_manual(data, index);
 	nct6687_read_target(data, index, saved->target);
 	saved->saved = true;
 
 	pr_debug("Saved fan %d state: manual=%d, PWM target %*ph\n", index,
-		 saved->manual_control, nct6687_target_points(index), saved->target);
+		 saved->manual_control, nct6687_target_points(), saved->target);
 }
 
 /* Writes the saved PWM target back; true when nothing is saved. */
