@@ -240,16 +240,22 @@ chip "nct6687-*"
   
   Usage: `modprobe nct6687 msi_fan_brute_force=1`
 
+  Boards whose EC rejects single-point writes to system fans have curve writes enabled without this option: MPG B850I EDGE TI WIFI (MS-7E79). The load message then reads `MSI fan brute force enabled by board`.
+  On that board the system fans have no manual-control bit in the EC: the driver keeps their `pwmN_enable` state itself, and the bit they used before belongs to `fan9`/`pwm9`.
+  [sensors.d/MPG_B850I_EDGE_TI_WIFI.conf](./sensors.d/MPG_B850I_EDGE_TI_WIFI.conf) hides the unconnected `temp5`-`temp7` and corrects the PWM percentages that lm-sensors 3.6.x prints at half their value.
+
   Note: This option requires blacklisting the `nct6683` module to prevent it from loading instead of `nct6687`. See the [Issues](#issues) section for detailed instructions.
 
 - **fan_mask** (uint) (default: all channels, `0x1ff`)
   Bitmask of the fan/pwm channels to expose. Bit 0 controls `fan1`/`pwm1`, bit 1
   controls `fan2`/`pwm2`, and so on up to bit 7 for `fan8`/`pwm8`, and bit 8 for
-  the tachometer-only `fan9` (second pump header). Both the
+  `fan9`/`pwm9`. Both the
   tachometer and PWM attributes of a channel are covered by the same bit, since
   `fanN_input` and `pwmN` are the same physical header. Channels the board does
   not have stay hidden whatever the mask: `fan9` exists only with `msi_alt1` on
-  the MEG Z890 GODLIKE.
+  the MEG Z890 GODLIKE (second pump header, tachometer only) and the MPG B850I
+  EDGE TI WIFI (`Chipset Fan` at EC register 0x144, the high-RPM fan of the M.2/chipset
+  heatsink, with `pwm9`).
 
   Useful on boards with fewer than 8 headers, where the unused channels report a
   constant 0 RPM.
@@ -371,6 +377,10 @@ Accepted values:
 
 The legacy value `99` is still accepted when written for compatibility, but
 reading `pwm[1-8]_enable` always reports the standard hwmon value `1` or `2`.
+
+Switching a channel from automatic to manual control sets its PWM target to
+the PWM output at that moment, so the fan keeps its speed until `pwm[1-8]` is
+written.
 
 Example:
 
