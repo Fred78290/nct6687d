@@ -854,6 +854,11 @@ static enum pwm_enable nct6687_pwm_enable_of(struct nct6687_data *data, u8 ctrl_
 	return nct6687_manual_of(data, ctrl_mode, index) ? manual_mode : auto_mode;
 }
 
+static u8 nct6687_read_pwm(struct nct6687_data *data, int index, enum pwm_enable mode)
+{
+	return nct6687_read(data, mode == manual_mode ? NCT6687_REG_PWM_WRITE(index) : NCT6687_REG_PWM(index));
+}
+
 static void nct6687_update_fans(struct nct6687_data *data)
 {
 	u8 ctrl_mode;
@@ -878,8 +883,8 @@ static void nct6687_update_fans(struct nct6687_data *data)
 		if (!NCT6687_FAN_ENABLED(i) || !nct6687_has_pwm(i))
 			continue;
 
-		data->pwm[i] = nct6687_read(data, NCT6687_REG_PWM(i));
 		data->pwm_enable[i] = nct6687_pwm_enable_of(data, ctrl_mode, i);
+		data->pwm[i] = nct6687_read_pwm(data, i, data->pwm_enable[i]);
 
 		pr_debug("%s[%d], pwm=%d", __func__, i, data->pwm[i]);
 	}
@@ -1021,8 +1026,8 @@ static void nct6687_write_manual_bit(struct nct6687_data *data, int index, bool 
  */
 static bool nct6687_refresh_fan_state(struct nct6687_data *data, int index, bool manual_control)
 {
-	data->pwm[index] = nct6687_read(data, NCT6687_REG_PWM(index));
 	data->pwm_enable[index] = nct6687_is_manual(data, index) ? manual_mode : auto_mode;
+	data->pwm[index] = nct6687_read_pwm(data, index, data->pwm_enable[index]);
 	if ((data->pwm_enable[index] == manual_mode) != manual_control) {
 		pr_err("Failed to verify fan %d control mode\n", index);
 		return false;

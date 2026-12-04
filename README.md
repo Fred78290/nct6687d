@@ -382,6 +382,10 @@ Switching a channel from automatic to manual control sets its PWM target to
 the PWM output at that moment, so the fan keeps its speed until `pwm[1-8]` is
 written.
 
+In manual mode, reading `pwm[1-8]` returns the PWM target that was last
+written. In automatic mode it returns the PWM output the EC applies, which
+moves towards a new target gradually.
+
 Example:
 
 ```
