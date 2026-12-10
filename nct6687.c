@@ -450,7 +450,10 @@ static const struct dmi_system_id nct6687_msi_alt_boards[] = {
 	NCT6687_DMI_BOARD("B850 GAMING PRO WIFI6E (MS-7E89)"),
 	NCT6687_DMI_BOARD("PRO B850-P WIFI (MS-7E56)"),
 	NCT6687_DMI_BOARD("PRO B850M-A WIFI (MS-7E66)"),
-	NCT6687_DMI_BOARD("PRO B850M-P WIFI (MS-7E71)"),
+	{
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "PRO B850M-P WIFI (MS-7E71)") },
+		.driver_data = (void *)&nct6687_b850_tomahawk_max,
+	},
 	NCT6687_DMI_BOARD("MAG B850M MORTAR WIFI (MS-7E61)"),
 	{
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "MAG B850 TOMAHAWK MAX WIFI (MS-7E62)") },
